@@ -1,0 +1,13 @@
+[package]
+name = "astramem"
+version = "1.0.0-astrax"
+edition = "2021"
+
+[dependencies]
+
+[profile.release]
+opt-level = "s"
+lto = true
+panic = "abort"
+strip = true
+codegen-units = 1

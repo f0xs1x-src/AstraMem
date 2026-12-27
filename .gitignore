@@ -1,0 +1,7 @@
+/target
+/dist
+/build/
+*.zip
+*.log
+/build
+/dist

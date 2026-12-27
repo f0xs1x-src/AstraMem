@@ -1,0 +1,17 @@
+name: Build debug zip
+on:
+  workflow_dispatch:
+  push:
+  pull_request:
+jobs:
+  debug:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: cargo test --locked
+      - run: sh scripts/build-multi.sh debug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: AstraMem-debug
+          path: dist/*.zip
+          if-no-files-found: error

@@ -1,0 +1,17 @@
+name: CI
+on:
+  push:
+  pull_request:
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup component add rustfmt clippy
+      - run: cargo fmt --check
+        continue-on-error: true
+      - run: cargo clippy --all-targets --locked
+      - run: cargo test --locked
+      - run: rustup target add aarch64-unknown-linux-musl armv7-unknown-linux-musleabihf
+      - run: cargo check --locked --target aarch64-unknown-linux-musl
+      - run: cargo check --locked --target armv7-unknown-linux-musleabihf
