@@ -4,9 +4,10 @@ use std::collections::{HashMap, HashSet};
 use std::fs::{self, File};
 use std::io::{BufRead, BufReader};
 use std::process::{Command, Stdio};
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 const PACKAGES: &str = "/data/system/packages.list";
+const LAUNCHABLE_STALE: Duration = Duration::from_secs(60);
 
 #[derive(Default)]
 pub struct Session {
@@ -14,6 +15,8 @@ pub struct Session {
     pub ready: bool,
     uids: HashMap<String, u32>,
     pub locked: HashMap<String, Instant>,
+    launchable: HashSet<String>,
+    launchable_at: Option<Instant>,
 }
 
 const LOCKS: &str = "/data/local/tmp/astramem.locks";
@@ -98,6 +101,27 @@ fn parse_packages(reader: impl BufRead) -> Option<HashMap<String, u32>> {
     complete.then_some(uids)
 }
 
+fn launchable() -> HashSet<String> {
+    let out = Command::new("cmd")
+        .args(["package", "query-activities", "--brief"])
+        .args(["-a", "android.intent.action.MAIN"])
+        .args(["-c", "android.intent.category.LAUNCHER"])
+        .output();
+    let Ok(out) = out else {
+        return HashSet::new();
+    };
+    String::from_utf8_lossy(&out.stdout)
+        .lines()
+        .filter_map(|line| line.trim().split_once('/'))
+        .filter(|(pkg, _)| valid(pkg))
+        .map(|(pkg, _)| pkg.to_string())
+        .collect()
+}
+
+pub fn clear_locks() {
+    let _ = fs::remove_file(LOCKS);
+}
+
 impl Session {
     pub fn refresh(&mut self) {
         if let Some(uids) = File::open(PACKAGES)
@@ -116,26 +140,50 @@ impl Session {
         }
     }
 
-    pub fn observe(&mut self, procs: &[Proc], lock_secs: u64) -> Vec<String> {
-        let now = Instant::now();
-        let before = self.locked.len();
-        self.locked.retain(|_, at| at.elapsed().as_secs() < lock_secs);
-        let mut changed = self.locked.len() != before;
-        let mut fresh = Vec::new();
-        for p in procs {
-            if valid(&p.package)
-                && (p.adj <= 250 || scan::is_top_app(p.pid))
-                && self.locked.insert(p.package.clone(), now).is_none()
-            {
-                fresh.push(p.package.clone());
-                changed = true;
-            }
+    /// Locks an app the user brought to the screen. Returns true if it is newly locked.
+    pub fn opened(&mut self, package: &str) -> bool {
+        let stale = self
+            .launchable_at
+            .map_or(true, |at| at.elapsed() >= LAUNCHABLE_STALE);
+        if stale && !self.launchable.contains(package) {
+            self.launchable = launchable();
+            self.launchable_at = Some(Instant::now());
         }
-        if changed {
-            let list: Vec<&str> = self.locked.keys().map(String::as_str).collect();
-            let _ = fs::write(LOCKS, list.join("\n"));
+        // Dialogs and pickers have no launcher icon. An empty list means the query failed.
+        if !valid(package) || !(self.launchable.is_empty() || self.launchable.contains(package)) {
+            return false;
+        }
+        let fresh = self
+            .locked
+            .insert(package.to_string(), Instant::now())
+            .is_none();
+        if fresh {
+            self.save_locks();
         }
         fresh
+    }
+
+    /// Extends the locks of opened apps that are still active. Never adds a lock.
+    pub fn observe(&mut self, procs: &[Proc], lock_secs: u64) {
+        let now = Instant::now();
+        for p in procs {
+            if let Some(at) = self.locked.get_mut(&p.package) {
+                if p.adj <= 250 || scan::is_top_app(p.pid) {
+                    *at = now;
+                }
+            }
+        }
+        let before = self.locked.len();
+        self.locked
+            .retain(|_, at| at.elapsed().as_secs() < lock_secs);
+        if self.locked.len() != before {
+            self.save_locks();
+        }
+    }
+
+    fn save_locks(&self) {
+        let list: Vec<&str> = self.locked.keys().map(String::as_str).collect();
+        let _ = fs::write(LOCKS, list.join("\n"));
     }
 
     pub fn uid_of(&self, package: &str) -> Option<u32> {
@@ -152,7 +200,7 @@ impl Session {
             recents: recents.iter().map(|s| s.to_string()).collect(),
             ready: true,
             uids: uids.iter().map(|(p, u)| (p.to_string(), *u)).collect(),
-            locked: HashMap::new(),
+            ..Self::default()
         }
     }
 }

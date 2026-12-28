@@ -77,6 +77,7 @@ fn main() {
 
     let auto_protect = oem::auto_protect();
     sys::relax_timers();
+    monitor::apps::clear_locks();
     let events = monitor::listen();
     let mut session = Session::default();
     let mut guard = reclaim::guard::Guard::default();
@@ -137,10 +138,7 @@ fn main() {
         }
 
         if screen_on {
-            let fresh = session.observe(&monitor::scan::all(), cfg.lock_secs);
-            if cfg.bypass_standby {
-                fresh.iter().for_each(|p| lmkd::keep_active(p));
-            }
+            session.observe(&monitor::scan::all(), cfg.lock_secs);
         }
 
         let high_usage = screen_on
@@ -176,9 +174,14 @@ fn main() {
         let mut resumed = false;
         while let Some(event) = next {
             match event {
-                Event::AppResumed => {
+                Event::AppResumed(pkg) => {
                     screen_on = true;
                     resumed = true;
+                    if let Some(pkg) = pkg {
+                        if session.opened(&pkg) && cfg.bypass_standby {
+                            lmkd::keep_active(&pkg);
+                        }
+                    }
                 }
                 Event::Screen(on) => screen_on = on,
                 Event::PsiPressure => pressure_event = true,

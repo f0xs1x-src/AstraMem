@@ -11,7 +11,7 @@ use std::time::Duration;
 
 #[derive(Debug)]
 pub enum Event {
-    AppResumed,
+    AppResumed(Option<String>),
     AppKilled(String),
     PsiPressure,
     Screen(bool),
@@ -68,12 +68,18 @@ fn follow(tx: SyncSender<Event>) {
 fn parse(line: &str) -> Option<Event> {
     let tag = line.split('(').next()?;
     if tag.contains("_set_resumed") {
-        return Some(Event::AppResumed);
+        return Some(Event::AppResumed(component_package(line)));
     }
     if tag.ends_with("/power_screen_state") || tag.ends_with("/screen_toggled") {
         return screen(line);
     }
     killed(line)
+}
+
+fn component_package(line: &str) -> Option<String> {
+    let fields = line.split_once("): ")?.1;
+    let (package, _) = fields.split(',').nth(1)?.split_once('/')?;
+    Some(package.trim().to_string())
 }
 
 fn screen(line: &str) -> Option<Event> {
@@ -124,6 +130,12 @@ pub fn listen() -> Receiver<Event> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_the_resumed_package() {
+        let event = parse("I/wm_set_resumed_activity( 100): [0,com.a.b/.Main,resume]");
+        assert!(matches!(event, Some(Event::AppResumed(Some(p))) if p == "com.a.b"));
+    }
 
     #[test]
     fn reads_screen_state_events() {

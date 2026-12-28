@@ -41,15 +41,7 @@ pub const HELP: &str = concat!(
     "  --kill <pkg|pid> [-f]  kill package or pid (-f: force)\n",
     "  -W config=KEY=VAL      set config key\n",
     "\n",
-    "config key:\n",
-    "  START_PCT\n",
-    "  STOP_PCT\n",
-    "  GAP_SECS\n",
-    "  PROTECT\n",
-    "  LOCK_SECS\n",
-    "  KILL_CACHED\n",
-    "  MAX_KILL\n",
-    "  TUNE\n",
+    "config keys (empty value = default):\n",
 );
 
 pub fn parse(args: impl Iterator<Item = String>) -> Args {
@@ -93,8 +85,71 @@ pub fn parse(args: impl Iterator<Item = String>) -> Args {
     }
 }
 
+#[derive(Clone, Copy)]
+enum Kind {
+    Flag,
+    Int(u64, u64),
+    IntOrRom(u64, u64),
+    Decimal,
+    Ratio,
+    Packages,
+}
+
+const KEYS: &[(&str, Kind)] = &[
+    ("START_PCT", Kind::Int(45, 95)),
+    ("STOP_PCT", Kind::Int(40, 90)),
+    ("CHECK_SECS", Kind::Int(5, 120)),
+    ("GAP_SECS", Kind::Int(5, 600)),
+    ("LOG_MAX_KB", Kind::Int(64, 8192)),
+    ("PSI_TRIGGER", Kind::Decimal),
+    ("MAX_PSI", Kind::Decimal),
+    ("MAX_PSI_FULL", Kind::Decimal),
+    ("PROTECT", Kind::Packages),
+    ("KEEP_RECENT", Kind::Int(0, 16)),
+    ("LOCK_SECS", Kind::Int(60, 86_400)),
+    ("KEEPALIVE", Kind::Flag),
+    ("MAX_CACHED_PROCESSES", Kind::Int(16, 256)),
+    ("BYPASS_STANDBY", Kind::Flag),
+    ("PHANTOM_FIX", Kind::Flag),
+    ("PROCESS_PAGEOUT", Kind::Flag),
+    ("MIN_ADJ_PAGEOUT", Kind::Int(700, 1000)),
+    ("MAX_PAGEOUT", Kind::Int(1, 64)),
+    ("MIN_RSS_MB", Kind::Int(8, 2048)),
+    ("PAGEOUT_INTERVAL_SECS", Kind::Int(30, 3600)),
+    ("MIN_SWAP_FREE_PCT", Kind::Int(0, 90)),
+    ("GLOBAL_RECLAIM", Kind::Flag),
+    ("MAX_CHUNKS", Kind::Int(1, 16)),
+    ("KILL_CACHED", Kind::Flag),
+    ("MAX_KILL", Kind::Int(0, 32)),
+    ("CLEAN_CACHE", Kind::Flag),
+    ("TUNE", Kind::Flag),
+    ("SWAPPINESS", Kind::IntOrRom(0, 200)),
+    ("PAGE_CLUSTER", Kind::IntOrRom(0, 7)),
+    ("WATERMARK_SCALE_FACTOR", Kind::IntOrRom(10, 200)),
+    ("VFS_CACHE_PRESSURE", Kind::IntOrRom(50, 200)),
+    ("MGLRU", Kind::Flag),
+    ("MGLRU_MIN_TTL_MS", Kind::Int(0, 5000)),
+    ("DAMON", Kind::Flag),
+    ("LMK_FIX", Kind::Flag),
+    ("LMK_SWAP_COMPRESSION_RATIO", Kind::Ratio),
+];
+
+fn hint(kind: Kind) -> String {
+    match kind {
+        Kind::Flag => "0|1".into(),
+        Kind::Int(lo, hi) => format!("{lo}-{hi}"),
+        Kind::IntOrRom(lo, hi) => format!("{lo}-{hi}|rom"),
+        Kind::Decimal => "0.1-100".into(),
+        Kind::Ratio => "number".into(),
+        Kind::Packages => "package list".into(),
+    }
+}
+
 pub fn help() {
-    println!("{HELP}");
+    print!("{HELP}");
+    for (key, kind) in KEYS {
+        println!("  {key:<28} {}", hint(*kind));
+    }
 }
 
 fn state_name(adj: i32) -> &'static str {
@@ -257,28 +312,37 @@ fn validate(assignment: &str) -> Result<(&str, String), String> {
         .split_once('=')
         .ok_or("expected KEY=VALUE")?;
     let (key, value) = (key.trim(), value.trim());
-    let range = match key {
-        "START_PCT" => (45, 95),
-        "STOP_PCT" => (40, 90),
-        "GAP_SECS" => (5, 600),
-        "LOCK_SECS" => (60, 86_400),
-        "MAX_KILL" => (0, 32),
-        "KILL_CACHED" | "TUNE" => (0, 1),
-        "PROTECT" => {
-            let names: Vec<&str> = value.split_whitespace().collect();
-            return match names.iter().find(|n| !apps::valid(n)) {
-                Some(bad) => Err(format!("invalid package name: {bad}")),
-                None => Ok((key, names.join(" "))),
-            };
-        }
-        _ => return Err(format!("{key} is not an editable key")),
+    let Some(&(_, kind)) = KEYS.iter().find(|(name, _)| *name == key) else {
+        return Err(format!("{key} is not an editable key"));
     };
-    if value.is_empty() && matches!(key, "START_PCT" | "STOP_PCT") {
+    if let Kind::Packages = kind {
+        let names: Vec<&str> = value.split_whitespace().collect();
+        return match names.iter().find(|n| !apps::valid(n)) {
+            Some(bad) => Err(format!("invalid package name: {bad}")),
+            None => Ok((key, names.join(" "))),
+        };
+    }
+    if value.is_empty() {
         return Ok((key, String::new()));
     }
-    match value.parse::<u64>() {
-        Ok(n) if (range.0..=range.1).contains(&n) => Ok((key, n.to_string())),
-        _ => Err(format!("{key} must be {} to {}", range.0, range.1)),
+    let decimal = value
+        .parse::<f32>()
+        .ok()
+        .filter(|_| value.chars().all(|c| c.is_ascii_digit() || c == '.'));
+    let ok = match kind {
+        Kind::Flag => value == "0" || value == "1",
+        Kind::Int(lo, hi) => value.parse::<u64>().is_ok_and(|n| (lo..=hi).contains(&n)),
+        Kind::IntOrRom(lo, hi) => {
+            value == "rom" || value.parse::<u64>().is_ok_and(|n| (lo..=hi).contains(&n))
+        }
+        Kind::Decimal => decimal.is_some_and(|n| (0.1..=100.0).contains(&n)),
+        Kind::Ratio => decimal.is_some(),
+        Kind::Packages => false,
+    };
+    if ok {
+        Ok((key, value.to_string()))
+    } else {
+        Err(format!("{key} must be {}", hint(kind)))
     }
 }
 
@@ -340,7 +404,10 @@ mod tests {
     #[test]
     fn only_documented_keys_are_accepted() {
         assert!(validate("GAP_SECS=30").is_ok());
-        assert!(validate("LMK_FIX=1").is_err());
+        assert!(validate("UNKNOWN_KEY=1").is_err());
+        assert!(validate("LMK_FIX=1").is_ok());
+        assert!(validate("WATERMARK_SCALE_FACTOR=rom").is_ok());
+        assert!(validate("SWAPPINESS=500").is_err());
         assert!(validate("STOP_PCT=5").is_err());
         assert!(validate("PROTECT=com.a.b\nTUNE=9").is_err());
     }

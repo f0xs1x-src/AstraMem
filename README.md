@@ -77,14 +77,14 @@ All commands require root.
 
 Edit `/data/adb/modules/astramem/config.conf`. Changes apply without a reboot.
 
-Only the keys below can be changed with `-W`:
+Every key in `config.conf` can be changed with `-W`. Run `unitrd --help` for the full list and ranges.
 
 ```sh
 su -c 'unitrd -W config="GAP_SECS=30"'
 su -c 'unitrd -W config="PROTECT=com.whatsapp org.telegram.messenger"'
 ```
 
-`PROTECT` replaces the whole list. An empty `START_PCT` or `STOP_PCT` restores the automatic value.
+`PROTECT` replaces the whole list. An empty value restores the built-in default.
 
 | Key | Meaning |
 |---|---|
