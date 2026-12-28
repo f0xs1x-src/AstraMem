@@ -225,7 +225,7 @@ fn compact_native(pid: u32, full: bool, min_adj: i32) -> io::Result<u64> {
             Err(error)
         };
     }
-    let result = (|| {
+    let result: io::Result<u64> = (|| {
         let mut advised = advise_ranges(fd as c_int, pid, min_adj, &mut pageout, MADV_PAGEOUT)?;
         let done = advise_ranges(fd as c_int, pid, min_adj, &mut cold, MADV_COLD)?;
         advised = advised.saturating_add(done);
