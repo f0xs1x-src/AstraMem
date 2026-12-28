@@ -25,7 +25,7 @@ fn rom() -> &'static str {
     } else if has("ro.vivo.os.version") {
         "Funtouch/OriginOS"
     } else {
-        "AOSP/lainnya"
+        "lainnya"
     }
 }
 

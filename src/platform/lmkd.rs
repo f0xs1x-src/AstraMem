@@ -117,7 +117,7 @@ pub fn apply_keepalive(cfg: &Config) {
 }
 
 pub fn keep_active(pkg: &str) {
-    run("am", &["set-standby-bucket", pkg, "active"]);
+    run("cmd", &["activity", "set-standby-bucket", pkg, "active"]);
 }
 
 pub fn restore_keepalive() {

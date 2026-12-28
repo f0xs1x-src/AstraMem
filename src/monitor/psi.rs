@@ -1,9 +1,10 @@
-use super::Event;
+use super::{spawn_small, Event};
 use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::os::fd::AsRawFd;
-use std::sync::mpsc::Sender;
-use std::thread;
+use std::sync::mpsc::SyncSender;
+use std::thread::sleep;
+use std::time::Duration;
 
 const PATH: &str = "/proc/pressure/memory";
 const POLLPRI: i16 = 0x2;
@@ -37,8 +38,8 @@ pub fn full_avg10() -> Option<f32> {
     avg10("full ")
 }
 
-pub fn watch(tx: Sender<Event>) {
-    thread::spawn(move || {
+pub fn watch(tx: SyncSender<Event>) {
+    spawn_small(move || {
         let Ok(mut file) = OpenOptions::new().read(true).write(true).open(PATH) else {
             return;
         };
@@ -56,8 +57,12 @@ pub fn watch(tx: Sender<Event>) {
             if n < 0 || fds.revents & POLLERR != 0 {
                 return;
             }
-            if n > 0 && fds.revents & POLLPRI != 0 && tx.send(Event::PsiPressure).is_err() {
-                return;
+            if n > 0 && fds.revents & POLLPRI != 0 {
+                if tx.send(Event::PsiPressure).is_err() {
+                    return;
+                }
+
+                sleep(Duration::from_secs(3));
             }
         }
     });

@@ -22,13 +22,18 @@ AstraMem is a userspace daemon that monitors memory pressure and reclaims memory
 ## Features
 
 - **Pressure-aware scheduling.** Wakes on PSI triggers and app switches, with periodic polling as a fallback.
-- **Compression before termination.** Pages idle anonymous memory to swap/zRAM using `process_madvise`.
-- **Activity locking.** Recently active applications are excluded from daemon-initiated kills.
-- **Cached process cleanup.** Stops cached applications that are no longer listed in Recents.
+- **Native compaction.** Rust classifies VMAs and uses `process_madvise`: `some` cools private file mappings; `full` pages out private anonymous mappings and cools other mappings.
+- **Native reclaim path.** Uses `pidfd_open`, bounded iovec batches, partial-result handling, and `/proc/PID/reclaim` fallback when supported.
+- **Memory trim.** Sends the Android `MODERATE` trim callback to eligible cached processes through ActivityManager.
+- **Strict app protection.** Foreground, recently active, protected, and locked apps are excluded from pageout and daemon kills.
+- **Kill disabled by default.** Cached-process termination requires explicit `KILL_CACHED=1` opt-in.
 - **Reversible kernel tuning.** Adjusts VM parameters and restores the original values when disabled.
 - **Process inspection.** Live view of foreground and background processes from a terminal.
 
 ---
+
+Compaction runs through native syscalls. Only the trim callback goes through
+ActivityManager (`cmd activity`), because it needs a framework Binder call.
 
 ## Architecture
 
@@ -37,8 +42,8 @@ flowchart LR
     A[PSI / app switch / timer] --> B{RAM high?}
     B -- no --> A
     B -- yes --> C[Classify processes]
-    C --> D[Stop unused cached apps]
-    D --> E[Compress idle apps]
+    C --> D[Native compaction]
+    D --> E[Cached-process trim callback]
     E --> F[Global reclaim]
     F --> A
 ```
@@ -87,7 +92,9 @@ su -c 'unitrd -W config="PROTECT=com.whatsapp org.telegram.messenger"'
 | `GAP_SECS` | Minimum pause between cleaning runs |
 | `PROTECT` | Apps that must never be touched |
 | `LOCK_SECS` | How long an active app stays locked |
-| `KILL_CACHED` / `MAX_KILL` | Cached app cleanup and its limit per run |
+| `KILL_CACHED` / `MAX_KILL` | Optional cached-app termination; disabled by default |
+| `MIN_ADJ_PAGEOUT` | Minimum OOM adjustment eligible for full compaction (default 900) |
+| `MIN_SWAP_FREE_PCT` | Minimum free swap percentage before anonymous pageout (default 20) |
 | `TUNE` | Kernel tuning on or off |
 
 Default targets by RAM size:

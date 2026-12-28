@@ -1,9 +1,9 @@
-use crate::config::Config;
 use crate::monitor::scan::{self, Proc};
 use crate::util::logger::log;
 use std::collections::{HashMap, HashSet};
-use std::fs;
-use std::process::Command;
+use std::fs::{self, File};
+use std::io::{BufRead, BufReader};
+use std::process::{Command, Stdio};
 use std::time::Instant;
 
 const PACKAGES: &str = "/data/system/packages.list";
@@ -33,37 +33,80 @@ pub fn valid(pkg: &str) -> bool {
         && pkg.chars().all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '_')
 }
 
-fn parse_recents(text: &str) -> Vec<String> {
-    let mut seen = HashSet::new();
-    text.split("realActivity=")
-        .skip(1)
-        .filter_map(|part| part.trim_start_matches('{').split_once('/'))
-        .map(|(pkg, _)| pkg.trim().to_string())
-        .filter(|pkg| valid(pkg) && seen.insert(pkg.clone()))
-        .collect()
+fn lines(mut reader: impl BufRead, mut each: impl FnMut(&str)) -> bool {
+    let mut line = Vec::new();
+    loop {
+        line.clear();
+        match reader.read_until(b'\n', &mut line) {
+            Ok(0) => return true,
+            Ok(_) => each(&String::from_utf8_lossy(&line)),
+            Err(_) => return false,
+        }
+    }
 }
 
-fn parse_packages(text: &str) -> HashMap<String, u32> {
-    text.lines()
-        .filter_map(|line| {
-            let mut f = line.split_whitespace();
-            Some((f.next()?.to_string(), f.next()?.parse().ok()?))
-        })
-        .collect()
+fn parse_recents(reader: impl BufRead) -> Vec<String> {
+    let mut seen = HashSet::new();
+    let mut found = Vec::new();
+    let complete = lines(reader, |line| {
+        for part in line.split("realActivity=").skip(1) {
+            let Some((pkg, _)) = part.trim_start_matches('{').split_once('/') else {
+                continue;
+            };
+            let pkg = pkg.trim();
+            if valid(pkg) && seen.insert(pkg.to_string()) {
+                found.push(pkg.to_string());
+            }
+        }
+    });
+    if !complete {
+        found.clear();
+    }
+    found
+}
+
+fn recents() -> Vec<String> {
+    let child = Command::new("dumpsys")
+        .args(["activity", "recents"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn();
+    let Ok(mut child) = child else {
+        return Vec::new();
+    };
+    let list = child
+        .stdout
+        .take()
+        .map(|out| parse_recents(BufReader::new(out)))
+        .unwrap_or_default();
+    if child.wait().is_ok_and(|s| s.success()) {
+        list
+    } else {
+        Vec::new()
+    }
+}
+
+fn parse_packages(reader: impl BufRead) -> Option<HashMap<String, u32>> {
+    let mut uids = HashMap::new();
+    let complete = lines(reader, |line| {
+        let mut f = line.split_whitespace();
+        if let (Some(name), Some(Ok(uid))) = (f.next(), f.next().map(str::parse::<u32>)) {
+            uids.insert(name.to_string(), uid);
+        }
+    });
+    complete.then_some(uids)
 }
 
 impl Session {
     pub fn refresh(&mut self) {
-        if let Ok(text) = fs::read_to_string(PACKAGES) {
-            self.uids = parse_packages(&text);
-        }
-        let list = Command::new("dumpsys")
-            .args(["activity", "recents"])
-            .output()
+        if let Some(uids) = File::open(PACKAGES)
             .ok()
-            .filter(|o| o.status.success())
-            .map(|o| parse_recents(&String::from_utf8_lossy(&o.stdout)))
-            .unwrap_or_default();
+            .and_then(|file| parse_packages(BufReader::new(file)))
+        {
+            self.uids = uids;
+        }
+        let list = recents();
         if list.is_empty() {
             self.ready = false;
             log("recents unavailable; kill disabled, keep previous list");
@@ -103,14 +146,6 @@ impl Session {
         self.recents.iter().any(|p| p == package)
     }
 
-    pub fn recents_has(&self, package: &str, cfg: &Config) -> bool {
-        self.recents
-            .iter()
-            .filter(|p| !cfg.protect.contains(p))
-            .take(cfg.keep_recent)
-            .any(|p| p == package)
-    }
-
     #[cfg(test)]
     pub fn fake(recents: &[&str], uids: &[(&str, u32)]) -> Self {
         Self {
@@ -129,6 +164,6 @@ mod tests {
     #[test]
     fn recents_keeps_order_without_duplicates() {
         let out = "realActivity={a.b/.Main}\n realActivity=c.d/c.d.X\n realActivity={a.b/.Other}";
-        assert_eq!(parse_recents(out), ["a.b", "c.d"]);
+        assert_eq!(parse_recents(out.as_bytes()), ["a.b", "c.d"]);
     }
 }

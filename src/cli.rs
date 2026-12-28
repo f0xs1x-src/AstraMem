@@ -31,18 +31,25 @@ pub struct Args {
 const MODDIR: &str = "/data/adb/modules/astramem";
 
 pub const HELP: &str = concat!(
-    "Usage:\n",
-    "  unitrd <moddir>                  Run the daemon\n",
-    "  unitrd status | dry-run [moddir]  Show status or run a dry-run\n",
-    "  unitrd -service [ms]             Live process view\n",
-    "  unitrd -info                     Daemon status\n",
-    "  unitrd -kill <package|pid> [-force]\n",
-    "                                   Terminate a process or package\n",
-    "  unitrd -W config=\"KEY=VALUE\"    Edit one config key\n",
+    "usage: unitrd <moddir> | <cmd> [args] | [flags]\n",
     "\n",
-    "Editable keys:\n",
-    "  START_PCT, STOP_PCT, GAP_SECS, PROTECT,\n",
-    "  LOCK_SECS, KILL_CACHED, MAX_KILL, TUNE\n",
+    "  <moddir>               start daemon for module dir\n",
+    "  status                 show daemon status\n",
+    "  dry-run [moddir]       run dry-run check\n",
+    "  --service [ms]         live process monitor\n",
+    "  --info                 daemon status summary\n",
+    "  --kill <pkg|pid> [-f]  kill package or pid (-f: force)\n",
+    "  -W config=KEY=VAL      set config key\n",
+    "\n",
+    "config key:\n",
+    "  START_PCT\n",
+    "  STOP_PCT\n",
+    "  GAP_SECS\n",
+    "  PROTECT\n",
+    "  LOCK_SECS\n",
+    "  KILL_CACHED\n",
+    "  MAX_KILL\n",
+    "  TUNE\n",
 );
 
 pub fn parse(args: impl Iterator<Item = String>) -> Args {
@@ -50,18 +57,18 @@ pub fn parse(args: impl Iterator<Item = String>) -> Args {
     let second = args.get(1).cloned();
     let mut dir = MODDIR.to_string();
     let command = match args.first().map(String::as_str) {
-        Some("-service") => {
+        Some("--service") => {
             let ms = second.and_then(|v| v.parse().ok()).unwrap_or(1000u64);
             Command::Service(ms.clamp(200, 60_000))
         }
-        Some("-kill") => match second {
+        Some("--kill") => match second {
             Some(target) => Command::Kill {
                 target,
                 force: args.iter().any(|a| a == "-force"),
             },
             None => Command::Help,
         },
-        Some("-info") => Command::Info,
+        Some("--info") => Command::Info,
         Some("-W") => match second.as_deref().and_then(|v| v.strip_prefix("config=")) {
             Some(assignment) => Command::Write(assignment.to_string()),
             None => Command::Help,
@@ -230,8 +237,9 @@ pub fn dry_run(dir: &Path) {
     for (p, verdict) in guard::classify(&procs, &session, &cfg) {
         let label = match verdict {
             Verdict::Keep(why) => format!("KEEP ({why})"),
-            Verdict::Pageout => "PAGEOUT".into(),
-            Verdict::Killable => "PAGEOUT/KILL".into(),
+            Verdict::CompactOnly => "COMPACT ONLY".into(),
+            Verdict::Pageout => "COMPACT/PAGEOUT".into(),
+            Verdict::Killable => "COMPACT/PAGEOUT/KILL (OPT-IN)".into(),
         };
         println!(
             "{:>6} adj={:>4} rss={:>5}MB {} -> {}",
@@ -313,7 +321,8 @@ pub fn write_config(dir: &Path, assignment: &str) {
         Err(e) => return println!("cannot read {}: {e} (run as root)", path.display()),
     };
     let temp = dir.join("config.conf.tmp");
-    let saved = fs::write(&temp, set_key(&text, key, &value)).and_then(|()| fs::rename(&temp, &path));
+    let saved = fs::write(&temp, set_key(&text, key, &value))
+        .and_then(|()| fs::rename(&temp, &path));
     if let Err(e) = saved {
         return println!("cannot write {}: {e}", path.display());
     }

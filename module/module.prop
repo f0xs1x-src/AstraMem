@@ -1,6 +1,6 @@
 id=astramem
 name=AstraMem
 version=1.0.0-astrax
-versionCode=20
+versionCode=21
 author=f0xs1x
-description=Adaptive Android memory management with PSI, app session tracking and guarded reclaim
+description=Adaptive Android memory management and protected app reclaim

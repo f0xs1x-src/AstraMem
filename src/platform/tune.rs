@@ -49,7 +49,8 @@ pub fn apply(cfg: &Config, dir: &Path) {
     }
     if cfg.mglru {
         let path = "/sys/kernel/mm/lru_gen/enabled";
-        let bits = read(path).and_then(|r| u32::from_str_radix(r.trim_start_matches("0x"), 16).ok());
+        let bits = read(path)
+            .and_then(|r| u32::from_str_radix(r.trim_start_matches("0x"), 16).ok());
         if let Some(bits) = bits {
             write_checked(path, &format!("0x{:04x}", bits | 1), &backup);
             write_checked(

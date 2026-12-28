@@ -84,6 +84,18 @@ impl Config {
         };
         let stop_pct = num("STOP_PCT", stop).clamp(40, 90);
         let start_pct = num("START_PCT", start).clamp(stop_pct + 5, 95);
+
+        let (swappiness, watermark, ttl) = match total_kb {
+            t if t <= 4 * GB => (100, 30, 0),
+            t if t <= 6 * GB => (100, 25, 0),
+            t if t <= 8 * GB => (90, 20, 500),
+            _ => (70, 15, 1000),
+        };
+        let tune = flag("TUNE", false);
+        let auto = |k: &str, d: u64, lo: u64, hi: u64| match map.get(k) {
+            Some(v) if !v.is_empty() => opt(k, lo, hi),
+            _ => tune.then_some(d),
+        };
         Self {
             start_pct,
             stop_pct,
@@ -93,12 +105,12 @@ impl Config {
             max_chunks: num("MAX_CHUNKS", chunks).clamp(1, 16),
             max_pageout: num("MAX_PAGEOUT", pageout).clamp(1, 64) as usize,
             pageout_interval_secs: num("PAGEOUT_INTERVAL_SECS", 120).clamp(30, 3600),
-            min_swap_free_pct: num("MIN_SWAP_FREE_PCT", 10).min(90),
+            min_swap_free_pct: num("MIN_SWAP_FREE_PCT", 20).min(90),
             max_psi: float("MAX_PSI", 25.0),
             max_psi_full: float("MAX_PSI_FULL", 8.0),
             psi_trigger: float("PSI_TRIGGER", 10.0),
             min_rss_kb: num("MIN_RSS_MB", rss).clamp(8, 2048) * 1024,
-            min_adj_pageout: num("MIN_ADJ_PAGEOUT", 500).clamp(300, 1000) as i32,
+            min_adj_pageout: num("MIN_ADJ_PAGEOUT", 900).clamp(700, 1000) as i32,
             keep_recent: num("KEEP_RECENT", recent).min(16) as usize,
             max_kill: num("MAX_KILL", 12).min(32) as usize,
             clean_cache: flag("CLEAN_CACHE", false),
@@ -110,13 +122,13 @@ impl Config {
             bypass_standby: flag("BYPASS_STANDBY", true),
             phantom_fix: flag("PHANTOM_FIX", false),
             max_cached_processes: opt("MAX_CACHED_PROCESSES", 16, 256),
-            tune: flag("TUNE", false),
+            tune,
             mglru: flag("MGLRU", false),
-            mglru_min_ttl_ms: num("MGLRU_MIN_TTL_MS", 1000).min(5000),
+            mglru_min_ttl_ms: num("MGLRU_MIN_TTL_MS", ttl).min(5000),
             damon: flag("DAMON", false),
-            swappiness: opt("SWAPPINESS", 0, 200),
-            page_cluster: opt("PAGE_CLUSTER", 0, 7),
-            watermark_scale: opt("WATERMARK_SCALE_FACTOR", 10, 200),
+            swappiness: auto("SWAPPINESS", swappiness, 0, 200),
+            page_cluster: auto("PAGE_CLUSTER", 0, 0, 7),
+            watermark_scale: auto("WATERMARK_SCALE_FACTOR", watermark, 10, 200),
             vfs_cache_pressure: opt("VFS_CACHE_PRESSURE", 50, 200),
             lmk_fix: flag("LMK_FIX", false),
             lmk_swap_ratio: map
@@ -141,5 +153,14 @@ mod tests {
         assert_eq!((c.start_pct, c.stop_pct), (65, 60));
         assert_eq!(c.protect, ["a.b", "c.d"]);
         assert!(c.swappiness.is_none());
+    }
+
+    #[test]
+    fn tuning_follows_ram_size_and_respects_overrides() {
+        let small = Config::parse("TUNE=1", 4 * GB);
+        assert_eq!((small.swappiness, small.mglru_min_ttl_ms), (Some(100), 0));
+        let large = Config::parse("TUNE=1\nSWAPPINESS=rom\nWATERMARK_SCALE_FACTOR=40", 12 * GB);
+        assert_eq!((large.swappiness, large.watermark_scale), (None, Some(40)));
+        assert_eq!(large.mglru_min_ttl_ms, 1000);
     }
 }

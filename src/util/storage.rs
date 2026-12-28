@@ -7,15 +7,30 @@ fn read(path: &str) -> String {
 }
 
 pub fn report() {
-    let Ok(entries) = fs::read_dir("/sys/block") else { return; };
+    let Ok(entries) = fs::read_dir("/sys/block") else {
+        return;
+    };
     for entry in entries.flatten() {
-        let Some(name) = entry.file_name().to_str().map(str::to_string) else { continue; };
-        if name.starts_with("loop") || name.starts_with("ram") || name.starts_with("zram") || name.starts_with("dm-") { continue; }
+        let Some(name) = entry.file_name().to_str().map(str::to_string) else {
+            continue;
+        };
+        if ["loop", "ram", "zram", "dm-"]
+            .iter()
+            .any(|prefix| name.starts_with(prefix))
+        {
+            continue;
+        }
         let base = format!("/sys/block/{name}");
-        if !Path::new(&base).exists() { continue; }
-        let class = if name.starts_with("mmcblk") { "mmc/eMMC candidate" }
-            else if name.starts_with('s') { "SCSI/UFS-or-SD candidate" }
-            else { "block device" };
+        if !Path::new(&base).exists() {
+            continue;
+        }
+        let class = if name.starts_with("mmcblk") {
+            "mmc/eMMC candidate"
+        } else if name.starts_with('s') {
+            "SCSI/UFS-or-SD candidate"
+        } else {
+            "block device"
+        };
         let vendor = read(&format!("{base}/device/vendor"));
         let model = read(&format!("{base}/device/model"));
         let rev = read(&format!("{base}/device/rev"));
@@ -23,11 +38,19 @@ pub fn report() {
         let logical = read(&format!("{base}/queue/logical_block_size"));
         let rotational = read(&format!("{base}/queue/rotational"));
         let scheduler = read(&format!("{base}/queue/scheduler"));
-        log(&format!("storage dev={name} class={class} vendor={vendor} model={model} rev={rev} read_ahead_kb={read_ahead} logical_block={logical} rotational={rotational} scheduler={scheduler}"));
+        log(&format!(
+            "storage dev={name} class={class} vendor={vendor} model={model} rev={rev} \
+             read_ahead_kb={read_ahead} logical_block={logical} rotational={rotational} \
+             scheduler={scheduler}"
+        ));
     }
     if Path::new("/sys/block/zram0/mm_stat").exists() {
-        log(&format!("zram0 mm_stat={} io_stat={} bd_stat={}",
-            read("/sys/block/zram0/mm_stat"), read("/sys/block/zram0/io_stat"), read("/sys/block/zram0/bd_stat")));
+        log(&format!(
+            "zram0 mm_stat={} io_stat={} bd_stat={}",
+            read("/sys/block/zram0/mm_stat"),
+            read("/sys/block/zram0/io_stat"),
+            read("/sys/block/zram0/bd_stat")
+        ));
     }
 }
 

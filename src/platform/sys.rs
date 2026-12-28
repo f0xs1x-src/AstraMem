@@ -85,3 +85,15 @@ pub fn daemon_pid() -> Option<u32> {
     let cmdline = fs::read_to_string(format!("/proc/{pid}/cmdline")).ok()?;
     cmdline.contains("unitrd").then_some(pid)
 }
+
+pub fn relax_timers() {
+    extern "C" {
+        fn prctl(option: i32, ...) -> i32;
+    }
+    const PR_SET_TIMERSLACK: i32 = 29;
+    const SLACK_NS: std::ffi::c_ulong = 50_000_000;
+
+    unsafe {
+        prctl(PR_SET_TIMERSLACK, SLACK_NS);
+    }
+}

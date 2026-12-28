@@ -6,7 +6,7 @@ edition = "2021"
 [dependencies]
 
 [profile.release]
-opt-level = "s"
+opt-level = "z"
 lto = true
 panic = "abort"
 strip = true
